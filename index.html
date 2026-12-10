@@ -1535,6 +1535,10 @@ document.querySelector('#generate-house-key').onclick=()=>{
 
 
 const pointNames={A:'中央广场',B:'西侧街角',C:'北区连廊'};
+function tagPoint(value){
+  const key=(value||'').trim().toUpperCase();
+  return Object.hasOwn(pointNames,key)?key:null;
+}
 const nf=document.querySelector('#point-drawer'),resultBox=document.querySelector('#point-result');
 let point='A',readerAbort=null,nfcBusy=false,hardwareReadAt=0;
 const knowledge=[
@@ -1655,6 +1659,7 @@ async function receiveTag(p,source,id=uid()){
  const arm=saved(armKey),duo=arm?.p===p&&Date.now()<arm.until;
  if((roomState.days[chinaDay()]||emptyDay()).points[p]>=3){await touchPoint(p,source,id);return}
  if(duo&&!testHost){labelBox('请打开手机联测地址','多人打卡需要连接同一个点位服务。','请在手机浏览器中打开已部署的点位网址。');return}
+ if(testHost)labelBox('正在打卡',p+' 点 · '+pointNames[p],'正在连接点位服务…');
  const r=testHost?await pairApi({act:'tap',id,point:p,duo}):{state:'single',id};
  if(arm?.p===p)localStorage.removeItem(armKey);
  if(r.state==='wait'){localStorage.setItem(waitKey,JSON.stringify({id:r.id,p,expires:r.expires}));nf.hidden=false;await checkWait();return}
@@ -1670,7 +1675,7 @@ function recognizedTag(record){
   const value=new TextDecoder(record.encoding||'utf-8').decode(record.data).trim();
   if(record.recordType==='text')return /^有熊:[ABC]$/.test(value)?value.slice(-1):null;
   if(record.recordType!=='url'&&record.recordType!=='absolute-url')return null;
-  const u=new URL(value);return (u.origin===location.origin&&['/youbear-web/','/youbear-web','/youbear-web/index.html'].includes(u.pathname)||u.origin==='https://youbear-park.onrender.com'&&u.pathname==='/')?u.searchParams.get('nfc'):null
+  const u=new URL(value);return (u.origin===location.origin&&['/youbear-web/','/youbear-web','/youbear-web/index.html'].includes(u.pathname)||u.origin==='https://youbear-park.onrender.com'&&u.pathname==='/')?tagPoint(u.searchParams.get('nfc')):null
 }
 async function scanTag(){
   readerAbort?.abort();
@@ -1700,11 +1705,17 @@ document.querySelector('#saved-stories').onclick=()=>{
   for(const [title,copy,ref] of roomState.stories){const card=document.createElement('p');card.textContent=title+'　'+copy+'　'+ref;resultBox.append(card)}
 };
 syncRoom().then(()=>{
-  const u=new URL(location.href),p=u.searchParams.get('nfc');document.querySelector('#record-wake').textContent=h5State.checkins.length+' 次';
-  if(!p){const w=saved(waitKey);if(w){openPoint(w.p);checkWait()}return}
-  const repeated=performance.getEntriesByType('navigation')[0]?.type==='reload'||performance.getEntriesByType('navigation')[0]?.type==='back_forward';
-  u.searchParams.delete('nfc');try{history.replaceState(null,'',u.href)}catch{}
-  if(Object.hasOwn(pointNames,p)){openPoint(p);if(!repeated)receiveTag(p,'tag-url')}
+  const u=new URL(location.href);
+  document.querySelector('#record-wake').textContent=h5State.checkins.length+' 次';
+  if(!u.searchParams.has('nfc')){const w=saved(waitKey);if(w){openPoint(w.p);checkWait()}return}
+  const p=tagPoint(u.searchParams.get('nfc'));
+  if(!p){nf.hidden=false;labelBox('未识别此点位','请使用 A、B 或 C 点的有熊标签。','次数未消耗');return}
+  // Consume this tagged navigation once. A later refresh of the clean URL
+  // cannot count again, even if the browser classified the first open as a reload.
+  u.searchParams.delete('nfc');
+  try{history.replaceState(history.state,'',u.href)}catch{}
+  openPoint(p);
+  receiveTag(p,'tag-url');
 });
 
 
