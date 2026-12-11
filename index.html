@@ -433,7 +433,23 @@ Object.assign(growthState,h5State.growth||{});Object.assign(regionState,h5State.
 let dbPromise=null;
 function openLocalDB(){if(!('indexedDB'in window))return Promise.resolve(null);if(dbPromise)return dbPromise;dbPromise=new Promise(resolve=>{const req=indexedDB.open('youbear-cool-mirror-v1',1);req.onupgradeneeded=()=>{const db=req.result;['snapshots','inventory','friends'].forEach(name=>{if(!db.objectStoreNames.contains(name))db.createObjectStore(name,{keyPath:'id'})})};req.onsuccess=()=>resolve(req.result);req.onerror=()=>resolve(null)});return dbPromise}
 async function mirrorIndexedDB(){const db=await openLocalDB();if(!db)return;const tx=db.transaction(['snapshots','inventory','friends'],'readwrite');const snap=tx.objectStore('snapshots'),inv=tx.objectStore('inventory'),friends=tx.objectStore('friends');snap.put({id:'current-state',updatedAt:Date.now(),homeLayout:h5State.homeLayout,day:h5State.day});h5State.inventory.forEach(item=>inv.put(item));h5State.friends.forEach(friend=>friends.put(friend))}
-function saveLocalState(){h5State.energy=energy;h5State.growth={...growthState};h5State.region={...regionState};localStorage.setItem(LOCAL_KEY,JSON.stringify(h5State));mirrorIndexedDB()}
+function mergeCheckins(records){
+  if(!Array.isArray(records))return;
+  const key=r=>r.token||JSON.stringify([r.point,r.mode,r.at]);
+  const known=new Set(h5State.checkins.map(key));
+  for(const r of records){
+    if(!r||known.has(key(r)))continue;
+    h5State.checkins.push(r);known.add(key(r));
+  }
+  app.querySelector('#record-wake').textContent=h5State.checkins.length+' 次';
+}
+function readSharedCheckins(raw){
+  if(!raw)return;
+  try{mergeCheckins(JSON.parse(raw).checkins)}catch{}
+}
+window.addEventListener('storage',e=>{if(e.key===LOCAL_KEY)readSharedCheckins(e.newValue)});
+window.addEventListener('pageshow',()=>readSharedCheckins(localStorage.getItem(LOCAL_KEY)));
+function saveLocalState(){readSharedCheckins(localStorage.getItem(LOCAL_KEY));h5State.energy=energy;h5State.growth={...growthState};h5State.region={...regionState};localStorage.setItem(LOCAL_KEY,JSON.stringify(h5State));mirrorIndexedDB()}
 const localToast=app.querySelector('#local-toast');let toastTimer;
 function showToast(message){clearTimeout(toastTimer);localToast.textContent=message;localToast.classList.add('show');toastTimer=setTimeout(()=>localToast.classList.remove('show'),3300)}
 const evolutionStages=[{min:0,name:'球体期'},{min:120,name:'初醒期'},{min:260,name:'陪伴期'},{min:380,name:'成长期'},{min:500,name:'完全体'}];
@@ -688,6 +704,7 @@ function syncRoom(edit,full=true){
   const task=changeQueue.then(async()=>{
     const {s,result}=await roomTransaction(edit);roomState=s;
     h5State.homeLayout=s.layout.map(o=>({...o,id:'room-'+o.n}));
+    mergeCheckins(s.recent.filter(e=>e.token).map(e=>({point:e.p,mode:e.duo?'group':'single',at:e.at,token:e.token})));
     if(edit)updates?.postMessage('refresh');
     if(!inventoryOverlay.hidden){renderHome();if(full)renderInventory()}
     updateNfcCounts();return result;
@@ -1674,7 +1691,7 @@ async function touchPoint(p,source,token=uid(),duo=false){
     });
     nf.hidden=false;updateNfcCounts();
     if(event.kind==='limit'){labelBox('这个位置今天已碰过 3 次','明天再来看看吧。','其他点位按各自的剩余次数参与。');return}
-    if(!h5State.checkins.some(c=>c.token===event.token)){h5State.checkins.push({point:p,mode:event.duo?'group':'single',at:event.at,token:event.token});saveLocalState()}
+    saveLocalState();
     app.querySelector('#record-wake').textContent=h5State.checkins.length+' 次';
     if(newlyRecorded)playNfcSuccess(event);
     const success=event.duo?'多人打卡成功':'打卡成功';
